@@ -2,7 +2,7 @@
 
 <img src="docs/logo/icon-1024.png" width="96" height="96" alt="myterm logo">
 
-A native Windows terminal emulator with its own window and tabs — built with
+A native terminal emulator for Windows and macOS with its own window and tabs — built with
 [egui](https://github.com/emilk/egui)/[eframe](https://github.com/emilk/egui)
 for rendering and [egui_term](https://github.com/Harzu/egui_term) (backed by
 [alacritty_terminal](https://github.com/alacritty/alacritty)) for PTY
@@ -66,6 +66,43 @@ By default each new tab launches `powershell.exe`. Override with:
 $env:MYTERM_SHELL = "cmd.exe"
 target\release\myterm.exe
 ```
+
+## macOS
+
+### Get the DMG
+
+Every push runs the **macOS DMG** GitHub Actions workflow
+(`.github/workflows/macos-dmg.yml`), which builds a universal (Apple Silicon +
+Intel) `myterm.app` and packages it as `myterm-<version>.dmg`. Download it from
+the workflow run's **Artifacts** section (it arrives zipped; unzip to get the
+`.dmg`).
+
+To build it yourself on a Mac (needs Xcode Command Line Tools and rustup):
+
+```
+scripts/build-macos-dmg.sh
+```
+
+The DMG is written to `dist/`.
+
+### Install
+
+Open the DMG and drag `myterm` onto `Applications`. The app is ad-hoc signed,
+not notarized, so the first launch is blocked by Gatekeeper. Either
+right-click the app → **Open** → **Open**, or (on macOS 15+, if there's no Open
+button) go to **System Settings → Privacy & Security** and click **Open
+Anyway**. Alternatively run:
+
+```
+xattr -dr com.apple.quarantine /Applications/myterm.app
+```
+
+### Behaviour on macOS
+
+- Each tab runs your login shell (`$SHELL -l`, usually zsh), starting in your
+  home folder; `MYTERM_SHELL` still overrides it.
+- `Cmd+T` new tab, `Cmd+W` close tab, `Cmd+Shift+]` / `Cmd+Shift+[` switch
+  tabs (the `Ctrl+Shift` shortcuts also work). `Cmd+C` / `Cmd+V` copy/paste.
 
 ## How it works
 

@@ -1,0 +1,28 @@
+name: macOS DMG
+
+on:
+  push:
+    branches: [main, master, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  dmg:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build app and DMG
+        run: scripts/build-macos-dmg.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: myterm-macos-dmg
+          path: dist/*.dmg
+          if-no-files-found: error

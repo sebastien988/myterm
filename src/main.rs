@@ -1,4 +1,4 @@
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 use std::sync::mpsc;
 
@@ -14,8 +14,47 @@ const TAB_INACTIVE: Color32 = Color32::from_rgb(0x1a, 0x1a, 0x20);
 const ACCENT: Color32 = Color32::from_rgb(0xa0, 0x6c, 0xff);
 const TEXT_DIM: Color32 = Color32::from_rgb(0x9a, 0x9a, 0xab);
 
-fn default_shell() -> String {
-    std::env::var("MYTERM_SHELL").unwrap_or_else(|_| "powershell.exe".to_string())
+#[cfg(windows)]
+fn default_shell() -> (String, Vec<String>) {
+    let shell = std::env::var("MYTERM_SHELL").unwrap_or_else(|_| "powershell.exe".to_string());
+    (shell, vec![])
+}
+
+/// On macOS/Linux use `$MYTERM_SHELL`, then the user's login shell (`$SHELL`),
+/// falling back to zsh. Run it as a login shell (`-l`) so the user's profile
+/// (PATH, Homebrew, etc.) is loaded even when the app is launched from Finder.
+#[cfg(not(windows))]
+fn default_shell() -> (String, Vec<String>) {
+    let shell = std::env::var("MYTERM_SHELL")
+        .or_else(|_| std::env::var("SHELL"))
+        .unwrap_or_else(|_| "/bin/zsh".to_string());
+    (shell, vec!["-l".to_string()])
+}
+
+/// Directory new tabs start in. Apps launched from Finder/Dock get `/` as their
+/// working directory, so on Unix prefer `$HOME` in that case.
+fn default_working_directory() -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    #[cfg(not(windows))]
+    {
+        let is_root = cwd.as_deref().map_or(true, |p| p == std::path::Path::new("/"));
+        if is_root {
+            if let Some(home) = std::env::var_os("HOME") {
+                return Some(home.into());
+            }
+        }
+    }
+    cwd
+}
+
+/// GUI apps on macOS don't inherit a terminal environment, so set the
+/// variables shells and TUI programs expect before spawning any PTY.
+#[cfg(not(windows))]
+fn setup_unix_env() {
+    alacritty_terminal::tty::setup_env();
+    if std::env::var_os("LANG").is_none() && std::env::var_os("LC_ALL").is_none() {
+        std::env::set_var("LANG", "en_US.UTF-8");
+    }
 }
 
 struct Tab {
@@ -49,10 +88,11 @@ impl MyTermApp {
     fn spawn_tab(&mut self, ctx: &egui::Context) {
         let id = self.next_id;
         self.next_id += 1;
+        let (shell, args) = default_shell();
         let settings = BackendSettings {
-            shell: default_shell(),
-            args: vec![],
-            working_directory: std::env::current_dir().ok(),
+            shell,
+            args,
+            working_directory: default_working_directory(),
         };
         match TerminalBackend::new(id, ctx.clone(), self.pty_sender.clone(), settings) {
             Ok(backend) => {
@@ -81,11 +121,18 @@ impl MyTermApp {
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let (new_tab, close_tab, next_tab, prev_tab) = ctx.input(|i| {
+            let m = i.modifiers;
+            // On macOS also accept the native Cmd+T / Cmd+W / Cmd+Shift+[ ] shortcuts.
+            let mac_cmd = cfg!(target_os = "macos") && m.mac_cmd;
             (
-                i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::T),
-                i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::W),
-                i.modifiers.ctrl && i.key_pressed(egui::Key::Tab) && !i.modifiers.shift,
-                i.modifiers.ctrl && i.key_pressed(egui::Key::Tab) && i.modifiers.shift,
+                (m.ctrl && m.shift && i.key_pressed(egui::Key::T))
+                    || (mac_cmd && !m.shift && i.key_pressed(egui::Key::T)),
+                (m.ctrl && m.shift && i.key_pressed(egui::Key::W))
+                    || (mac_cmd && !m.shift && i.key_pressed(egui::Key::W)),
+                (m.ctrl && i.key_pressed(egui::Key::Tab) && !m.shift)
+                    || (mac_cmd && m.shift && i.key_pressed(egui::Key::CloseBracket)),
+                (m.ctrl && i.key_pressed(egui::Key::Tab) && m.shift)
+                    || (mac_cmd && m.shift && i.key_pressed(egui::Key::OpenBracket)),
             )
         });
 
@@ -231,6 +278,9 @@ impl eframe::App for MyTermApp {
 }
 
 fn main() -> eframe::Result<()> {
+    #[cfg(not(windows))]
+    setup_unix_env();
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("myterm")
